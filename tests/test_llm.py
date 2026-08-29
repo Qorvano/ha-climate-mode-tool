@@ -78,6 +78,25 @@ def _llm_context(device_id: str | None = None) -> llm.LLMContext:
     )
 
 
+def _register_confirming_mode_service(hass: HomeAssistant) -> list[ServiceCall]:
+    """Register climate.set_hvac_mode so it records calls and updates the state.
+
+    Mirrors a device that confirms the new mode; tests for unconfirmed modes
+    use async_mock_service instead, which leaves the state untouched.
+    """
+    calls: list[ServiceCall] = []
+
+    async def set_hvac_mode(call: ServiceCall) -> None:
+        calls.append(call)
+        entity_id = call.data["entity_id"]
+        state = hass.states.get(entity_id)
+        assert state is not None
+        hass.states.async_set(entity_id, call.data["hvac_mode"], dict(state.attributes))
+
+    hass.services.async_register(CLIMATE_DOMAIN, "set_hvac_mode", set_hvac_mode)
+    return calls
+
+
 async def _assist_tools(hass: HomeAssistant, llm_context: llm.LLMContext):
     """Return the tools and prompt the Assist API assembles from all platforms."""
     return await llm_component.async_get_tools(hass, llm_context, "assist")
@@ -135,7 +154,7 @@ async def test_sets_hvac_mode(hass: HomeAssistant) -> None:
     """A supported mode results in exactly one set_hvac_mode call."""
     llm_context = _llm_context()
     tool = await _tool(hass, llm_context)
-    calls = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
+    calls = _register_confirming_mode_service(hass)
 
     result = await tool.async_call(
         hass,
@@ -147,6 +166,25 @@ async def test_sets_hvac_mode(hass: HomeAssistant) -> None:
     assert calls[0].data == {"entity_id": OFFICE_AC, "hvac_mode": "heat"}
     assert result["success"] is True
     assert result["result"]["name"] == "Office AC"
+    assert result["result"]["hvac_mode"] == "heat"
+
+
+async def test_unconfirmed_mode_is_reported(hass: HomeAssistant) -> None:
+    """A device that keeps its old mode after the call is not reported as done."""
+    llm_context = _llm_context()
+    tool = await _tool(hass, llm_context)
+    calls = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
+
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(TOOL_NAME, {"hvac_mode": "heat", "name": "Office AC"}),
+        llm_context,
+    )
+
+    assert len(calls) == 1
+    assert result["success"] is False
+    assert "still reports 'off'" in result["error"]
+    assert result["result"]["hvac_mode"] == "off"
 
 
 async def test_invalid_hvac_mode_returns_supported_modes(hass: HomeAssistant) -> None:
@@ -272,7 +310,7 @@ async def test_satellite_area_disambiguates(
 
     llm_context = _llm_context(device_id=satellite.id)
     tool = await _tool(hass, llm_context)
-    calls = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
+    calls = _register_confirming_mode_service(hass)
 
     # Neither name nor area: the device in the satellite's area wins.
     result = await tool.async_call(
@@ -302,7 +340,7 @@ async def test_optional_temperature(hass: HomeAssistant) -> None:
     """A temperature triggers set_temperature only when the device supports it."""
     llm_context = _llm_context()
     tool = await _tool(hass, llm_context)
-    mode_calls = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
+    mode_calls = _register_confirming_mode_service(hass)
     temp_calls = async_mock_service(hass, CLIMATE_DOMAIN, "set_temperature")
 
     result = await tool.async_call(
@@ -472,7 +510,7 @@ async def test_enum_capabilities_are_stringified(
     tool = await _tool(hass, llm_context)
     assert tool.parameters.schema["hvac_mode"].container == ["heat", "off"]
 
-    calls = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
+    calls = _register_confirming_mode_service(hass)
     result = await tool.async_call(
         hass,
         llm.ToolInput(TOOL_NAME, {"hvac_mode": "heat", "name": "Enum Unit"}),
@@ -521,7 +559,7 @@ async def test_temperature_range_only_device(hass: HomeAssistant) -> None:
     )
     llm_context = _llm_context()
     tool = await _tool(hass, llm_context)
-    mode_calls = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
+    mode_calls = _register_confirming_mode_service(hass)
     temp_calls = async_mock_service(hass, CLIMATE_DOMAIN, "set_temperature")
 
     result = await tool.async_call(
@@ -580,7 +618,7 @@ async def test_rejected_temperature_is_partial_success(hass: HomeAssistant) -> N
     async def set_temperature(call: ServiceCall) -> None:
         raise ServiceValidationError("out of range")
 
-    mode_calls = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
+    mode_calls = _register_confirming_mode_service(hass)
     hass.services.async_register(CLIMATE_DOMAIN, "set_temperature", set_temperature)
 
     llm_context = _llm_context()

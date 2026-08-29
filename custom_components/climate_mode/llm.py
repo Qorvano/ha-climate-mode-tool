@@ -276,8 +276,20 @@ class SetHvacModeTool(Tool):
             blocking=True,
         )
         # Re-read after the blocking call: some climate entities change their
-        # supported features with the mode.
+        # supported features with the mode, and the state is the only proof
+        # the command arrived (integrations may log a failed send instead of
+        # raising). Never report success the entity does not confirm.
         state = hass.states.get(state.entity_id) or state
+        if state.state != hvac_mode:
+            return {
+                "success": False,
+                "error": (
+                    f"{state.name} has not confirmed hvac_mode '{hvac_mode}',"
+                    f" it still reports '{state.state}'. The device may be"
+                    " unreachable."
+                ),
+                "result": _state_result(state),
+            }
 
         temperature: float | None = args.get(ATTR_TEMPERATURE)
         if temperature is not None:
