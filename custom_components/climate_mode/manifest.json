@@ -1,0 +1,14 @@
+{
+  "domain": "climate_mode",
+  "name": "Climate Mode LLM Tool",
+  "after_dependencies": ["climate", "llm"],
+  "codeowners": ["@Qorvano"],
+  "config_flow": true,
+  "documentation": "https://github.com/Qorvano/ha-climate-mode-tool",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/Qorvano/ha-climate-mode-tool/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

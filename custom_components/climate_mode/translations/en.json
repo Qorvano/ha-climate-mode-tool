@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Climate Mode LLM Tool",
+        "description": "Add the climate mode tool to the Assist LLM API? Voice assistants backed by an LLM can then switch exposed climate devices between their operating modes."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Climate Mode LLM Tool is already set up."
+    }
+  }
+}

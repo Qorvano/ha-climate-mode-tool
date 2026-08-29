@@ -1,0 +1,61 @@
+# Climate Mode LLM Tool
+
+A tiny Home Assistant integration that adds one tool to the Assist LLM API:
+`climate_mode__SetHvacMode`. It lets an LLM based voice assistant switch an
+exposed climate device between its operating modes (heat, cool, dry, ...) and
+optionally set a target temperature in the same call.
+
+## Why
+
+The Assist LLM API can turn climate devices on and off and set a target
+temperature, but it has no way to change the `hvac_mode`. `HassTurnOn` restarts
+whatever mode was used last, so "I am cold" can end up starting the air
+conditioner in cooling mode. The static device list and `GetLiveContext` also do
+not tell the model which modes a device supports.
+
+This integration closes exactly that gap and nothing else:
+
+- one tool, resolved with the same matching Home Assistant uses for its own
+  intents (name, area, exposure, and the area of the voice satellite as
+  preference when neither name nor area is given)
+- a short prompt fragment listing each exposed climate device with its
+  supported modes, built from the entity registry so it stays stable while a
+  device is temporarily unavailable
+- an unsupported mode is answered with the device's supported modes instead
+  of an exception, so the model can correct itself in the same turn
+
+Requires Home Assistant 2026.8 or newer (LLM tool platform).
+
+## Install
+
+1. HACS, Integrations, three dots menu, Custom repositories: add
+   `https://github.com/Qorvano/ha-climate-mode-tool` as category Integration.
+2. Install "Climate Mode LLM Tool" and restart Home Assistant.
+3. Settings, Devices and services, Add integration, "Climate Mode LLM Tool".
+   There is nothing to configure; the entry only keeps the integration loaded.
+
+The tool appears in every conversation agent that has the "Assist" LLM API
+selected, for every climate entity exposed to Assist.
+
+## Prompt
+
+The model needs to know the tool exists. A minimal instruction for the agent's
+system prompt:
+
+    The operating mode of a climate device is changed only with
+    climate_mode__SetHvacMode; a target temperature can be passed in the same
+    call. If the tool reports an unsupported mode, pick one from the list it
+    returns.
+
+Note for Home Assistant 2026.9 and later: core tool names get a domain prefix
+(`GetLiveContext` becomes `homeassistant__GetLiveContext`, `HassTurnOn` becomes
+`intent__HassTurnOn`). Prompts that name core tools need updating then; this
+integration's tool name already follows that rule.
+
+## Development
+
+    python -m venv .venv
+    .venv/bin/pip install -r requirements_test.txt
+    .venv/bin/pytest -q
+
+The test suite runs on every push through GitHub Actions.
