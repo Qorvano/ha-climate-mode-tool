@@ -53,18 +53,34 @@ selected, for every climate entity exposed to Assist.
 
 ## Prompt
 
-The model needs to know the tool exists. A minimal instruction for the agent's
-system prompt:
+Large models pick the tool up from its description. Small local models do
+better with an explicit hint in the agent's system prompt, for example:
 
     The operating mode of a climate device is changed only with
-    climate_mode__SetHvacMode; a target temperature can be passed in the same
-    call. If the tool reports an unsupported mode, pick one from the list it
-    returns.
+    climate_mode__SetHvacMode. Call it without a temperature first; if it asks
+    for a target temperature, ask the user and call it again with
+    temperature. If it reports an unsupported mode, pick one from the list it
+    returns. If it does not report success, say exactly what it returned.
 
 Note for Home Assistant 2026.9 and later: core tool names get a domain prefix
 (`GetLiveContext` becomes `homeassistant__GetLiveContext`, `HassTurnOn` becomes
 `intent__HassTurnOn`). Prompts that name core tools need updating then; this
 integration's tool name already follows that rule.
+
+## What the tool returns
+
+- Success: `{"success": true, "result": {"name", "hvac_mode", "temperature",
+  "current_temperature"}}` read from the entity after it confirmed the mode.
+- Unsupported mode: `{"success": false, "error": ..., "hvac_modes": [...]}`.
+- Pointless target (see Behaviour): `{"success": false, "error": "... Ask for
+  the desired temperature and pass it as temperature."}`.
+- Not confirmed within the wait: `{"success": false, "error": "... still
+  reports 'off'.", "result": {...}}`.
+- Target temperature rejected or unsupported after the mode was set:
+  `{"success": false, "error": "... was set to 'heat' but ...", "result": {...}}`.
+
+Presets (boost, away, home) are out of scope; turning devices on and off and
+setting a plain target temperature is already covered by Assist itself.
 
 ## Development
 
