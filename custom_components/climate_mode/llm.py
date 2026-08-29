@@ -9,6 +9,7 @@ plus a short prompt fragment naming each exposed climate device and its modes.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, override
 
 import voluptuous as vol
@@ -31,7 +32,7 @@ from homeassistant.const import (
     ATTR_TEMPERATURE,
     STATE_UNAVAILABLE,
 )
-from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
@@ -41,10 +42,17 @@ from homeassistant.helpers import (
     floor_registry as fr,
     intent,
 )
+from homeassistant.helpers.entity import SLOW_UPDATE_WARNING
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.llm import LLM_API_ASSIST, LLMContext, Tool, ToolInput
 from homeassistant.util.json import JsonObjectType
 
 from .const import DOMAIN, TOOL_NAME
+
+# How long to wait for the entity to report the new mode. Integrations that
+# poll or confirm asynchronously update the state a moment after the service
+# returns; HA's own threshold for a slow entity update bounds the wait.
+CONFIRMATION_TIMEOUT = SLOW_UPDATE_WARNING
 
 TOOL_PROMPT = (
     f"Use {TOOL_NAME} to change the operating mode (hvac_mode) of a climate"
@@ -175,6 +183,33 @@ def _match_error(
     return "No exposed climate device matched the request"
 
 
+async def _async_wait_for_mode(
+    hass: HomeAssistant, entity_id: str, hvac_mode: str
+) -> State | None:
+    """Return the entity state once it reports hvac_mode, or after the timeout."""
+    confirmed = asyncio.Event()
+
+    @callback
+    def _state_changed(event: Event[EventStateChangedData]) -> None:
+        new_state = event.data["new_state"]
+        if new_state is not None and new_state.state == hvac_mode:
+            confirmed.set()
+
+    unsub = async_track_state_change_event(hass, [entity_id], _state_changed)
+    try:
+        # Check after subscribing so a change in between is not missed.
+        state = hass.states.get(entity_id)
+        if state is not None and state.state == hvac_mode:
+            return state
+        async with asyncio.timeout(CONFIRMATION_TIMEOUT):
+            await confirmed.wait()
+    except TimeoutError:
+        pass
+    finally:
+        unsub()
+    return hass.states.get(entity_id)
+
+
 def _state_result(state: State) -> dict[str, Any]:
     """Return the fields of a climate state the model needs to confirm."""
     return {
@@ -275,18 +310,18 @@ class SetHvacModeTool(Tool):
             context=llm_context.context,
             blocking=True,
         )
-        # Re-read after the blocking call: some climate entities change their
-        # supported features with the mode, and the state is the only proof
-        # the command arrived (integrations may log a failed send instead of
-        # raising). Never report success the entity does not confirm.
-        state = hass.states.get(state.entity_id) or state
+        # The reported state is the only proof the command arrived
+        # (integrations may log a failed send instead of raising), and some
+        # entities confirm a moment later or change their supported features
+        # with the mode. Never report success the entity does not confirm.
+        state = await _async_wait_for_mode(hass, state.entity_id, hvac_mode) or state
         if state.state != hvac_mode:
             return {
                 "success": False,
                 "error": (
-                    f"{state.name} has not confirmed hvac_mode '{hvac_mode}',"
-                    f" it still reports '{state.state}'. The device may be"
-                    " unreachable."
+                    f"{state.name} has not confirmed hvac_mode '{hvac_mode}'"
+                    f" within {CONFIRMATION_TIMEOUT} seconds, it still reports"
+                    f" '{state.state}'."
                 ),
                 "result": _state_result(state),
             }

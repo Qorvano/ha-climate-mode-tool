@@ -169,8 +169,11 @@ async def test_sets_hvac_mode(hass: HomeAssistant) -> None:
     assert result["result"]["hvac_mode"] == "heat"
 
 
-async def test_unconfirmed_mode_is_reported(hass: HomeAssistant) -> None:
+async def test_unconfirmed_mode_is_reported(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A device that keeps its old mode after the call is not reported as done."""
+    monkeypatch.setattr(climate_mode_llm, "CONFIRMATION_TIMEOUT", 0)
     llm_context = _llm_context()
     tool = await _tool(hass, llm_context)
     calls = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
@@ -185,6 +188,38 @@ async def test_unconfirmed_mode_is_reported(hass: HomeAssistant) -> None:
     assert result["success"] is False
     assert "still reports 'off'" in result["error"]
     assert result["result"]["hvac_mode"] == "off"
+
+
+async def test_delayed_confirmation_is_awaited(hass: HomeAssistant) -> None:
+    """A device that confirms the mode a moment later counts as success."""
+    calls: list[ServiceCall] = []
+
+    async def set_hvac_mode(call: ServiceCall) -> None:
+        calls.append(call)
+        state = hass.states.get(OFFICE_AC)
+        assert state is not None
+        # Confirm on the next loop iterations, like a polled integration.
+        hass.loop.call_later(
+            0.05,
+            hass.states.async_set,
+            OFFICE_AC,
+            call.data["hvac_mode"],
+            dict(state.attributes),
+        )
+
+    hass.services.async_register(CLIMATE_DOMAIN, "set_hvac_mode", set_hvac_mode)
+
+    llm_context = _llm_context()
+    tool = await _tool(hass, llm_context)
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(TOOL_NAME, {"hvac_mode": "heat", "name": "Office AC"}),
+        llm_context,
+    )
+
+    assert len(calls) == 1
+    assert result["success"] is True
+    assert result["result"]["hvac_mode"] == "heat"
 
 
 async def test_invalid_hvac_mode_returns_supported_modes(hass: HomeAssistant) -> None:
