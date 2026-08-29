@@ -9,5 +9,16 @@
     "abort": {
       "single_instance_allowed": "Climate Mode LLM Tool is already set up."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Climate Mode LLM Tool",
+        "description": "Below this gap between target and current temperature the tool asks for a target instead of only switching the mode. 0 keeps just the direction check.",
+        "data": {
+          "min_setpoint_gap": "Minimum gap between target and current temperature"
+        }
+      }
+    }
   }
 }

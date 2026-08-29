@@ -21,7 +21,11 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.climate_mode import llm as climate_mode_llm
-from custom_components.climate_mode.const import DOMAIN, TOOL_NAME
+from custom_components.climate_mode.const import (
+    CONF_MIN_SETPOINT_GAP,
+    DOMAIN,
+    TOOL_NAME,
+)
 
 OFFICE_AC = "climate.office_ac"
 KITCHEN_AC = "climate.kitchen_ac"
@@ -782,3 +786,60 @@ async def test_cooling_above_current_is_refused(hass: HomeAssistant) -> None:
     )
     assert result["success"] is True
     assert len(mode_calls) == 1
+
+
+async def test_minimum_gap_option(hass: HomeAssistant) -> None:
+    """Below the configured gap the tool asks for a target, above it switches."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    hass.config_entries.async_update_entry(entry, options={CONF_MIN_SETPOINT_GAP: 2})
+    hass.states.async_set(
+        OFFICE_AC,
+        "off",
+        {
+            "friendly_name": "Office AC",
+            "hvac_modes": ["off", "heat", "cool"],
+            "supported_features": TARGET_TEMPERATURE_FEATURE,
+            "current_temperature": 27.0,
+            "temperature": 25.5,
+        },
+    )
+    llm_context = _llm_context()
+    tool = await _tool(hass, llm_context)
+    mode_calls = _register_confirming_mode_service(hass)
+    async_mock_service(hass, CLIMATE_DOMAIN, "set_temperature")
+
+    # 1.5 below current: less than the 2 degree gap, ask.
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(TOOL_NAME, {"hvac_mode": "cool", "name": "Office AC"}),
+        llm_context,
+    )
+    assert result["success"] is False
+    assert "would barely cool" in result["error"]
+    assert "1.5" in result["error"]
+    assert len(mode_calls) == 0
+
+    # Exactly the gap: switch without asking.
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            TOOL_NAME, {"hvac_mode": "cool", "name": "Office AC", "temperature": 25}
+        ),
+        llm_context,
+    )
+    assert result["success"] is True
+    assert len(mode_calls) == 1
+
+
+async def test_options_flow_stores_gap(hass: HomeAssistant) -> None:
+    """The options flow stores the minimum gap on the entry."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    assert flow["type"] == "form"
+    assert flow["step_id"] == "init"
+
+    result = await hass.config_entries.options.async_configure(
+        flow["flow_id"], user_input={CONF_MIN_SETPOINT_GAP: 2.5}
+    )
+    assert result["type"] == "create_entry"
+    assert entry.options[CONF_MIN_SETPOINT_GAP] == 2.5

@@ -47,7 +47,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.llm import LLM_API_ASSIST, LLMContext, Tool, ToolInput
 from homeassistant.util.json import JsonObjectType
 
-from .const import DOMAIN, TOOL_NAME
+from .const import CONF_MIN_SETPOINT_GAP, DEFAULT_MIN_SETPOINT_GAP, DOMAIN, TOOL_NAME
 
 # How long to wait for the entity to report the new mode. Integrations that
 # poll or confirm asynchronously update the state a moment after the service
@@ -232,9 +232,12 @@ class SetHvacModeTool(Tool):
         " the voice satellite is used."
     )
 
-    def __init__(self, hvac_modes: list[str], temperature_unit: str) -> None:
+    def __init__(
+        self, hvac_modes: list[str], temperature_unit: str, min_setpoint_gap: float
+    ) -> None:
         """Build the schema with the modes of the exposed climate devices."""
         self._temperature_unit = temperature_unit
+        self._min_setpoint_gap = min_setpoint_gap
         self.parameters = vol.Schema(
             {
                 vol.Required(
@@ -269,8 +272,9 @@ class SetHvacModeTool(Tool):
         """Explain why heating or cooling would do nothing with this target.
 
         Heating needs a target above the current temperature, cooling one
-        below it. The target is the requested temperature or, without one,
-        the device's current setpoint. Unknown values skip the check.
+        below it, each by at least the configured minimum gap. The target is
+        the requested temperature or, without one, the device's current
+        setpoint. Unknown values skip the check.
         """
         current = state.attributes.get(ATTR_CURRENT_TEMPERATURE)
         target = (
@@ -282,18 +286,25 @@ class SetHvacModeTool(Tool):
             target, (int, float)
         ):
             return None
+        if hvac_mode == HVACMode.HEAT:
+            gap, verb, direction = target - current, "heat", "above"
+        elif hvac_mode == HVACMode.COOL:
+            gap, verb, direction = current - target, "cool", "below"
+        else:
+            return None
         unit = self._temperature_unit
-        if hvac_mode == HVACMode.HEAT and target <= current:
+        ask = " Ask for the desired temperature and pass it as temperature."
+        if gap <= 0:
             return (
-                f"{state.name} would not heat: the target {target} {unit} is not"
-                f" above the current {current} {unit}. Ask for the desired"
-                " temperature and pass it as temperature."
+                f"{state.name} would not {verb}: the target {target} {unit} is"
+                f" not {direction} the current {current} {unit}.{ask}"
             )
-        if hvac_mode == HVACMode.COOL and target >= current:
+        if gap < self._min_setpoint_gap:
             return (
-                f"{state.name} would not cool: the target {target} {unit} is not"
-                f" below the current {current} {unit}. Ask for the desired"
-                " temperature and pass it as temperature."
+                f"{state.name} would barely {verb}: the target {target} {unit}"
+                f" is only {gap:g} {unit} {direction} the current {current}"
+                f" {unit}, less than the configured minimum of"
+                f" {self._min_setpoint_gap:g} {unit}.{ask}"
             )
         return None
 
@@ -401,6 +412,15 @@ class SetHvacModeTool(Tool):
 
 
 @callback
+def _min_setpoint_gap(hass: HomeAssistant) -> float:
+    """Return the configured minimum setpoint gap (read live, no reload needed)."""
+    entries = hass.config_entries.async_loaded_entries(DOMAIN)
+    if not entries:
+        return DEFAULT_MIN_SETPOINT_GAP
+    return float(entries[0].options.get(CONF_MIN_SETPOINT_GAP, DEFAULT_MIN_SETPOINT_GAP))
+
+
+@callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
 ) -> LLMTools | None:
@@ -436,6 +456,12 @@ def async_get_tools(
 
     prompt = "\n".join([TOOL_PROMPT, *(_device_line(hass, state) for state in exposed)])
     return LLMTools(
-        tools=[SetHvacModeTool(hvac_modes, hass.config.units.temperature_unit)],
+        tools=[
+            SetHvacModeTool(
+                hvac_modes,
+                hass.config.units.temperature_unit,
+                _min_setpoint_gap(hass),
+            )
+        ],
         prompt=prompt,
     )

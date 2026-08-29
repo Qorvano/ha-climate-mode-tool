@@ -9,5 +9,16 @@
     "abort": {
       "single_instance_allowed": "Climate Mode LLM Tool ist bereits eingerichtet."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Climate Mode LLM Tool",
+        "description": "Liegt der Abstand zwischen Soll- und Ist-Temperatur darunter, fragt das Werkzeug nach einer Zieltemperatur, statt nur die Betriebsart zu setzen. 0 behält nur die Richtungsprüfung.",
+        "data": {
+          "min_setpoint_gap": "Mindestabstand zwischen Soll- und Ist-Temperatur"
+        }
+      }
+    }
   }
 }

@@ -37,6 +37,20 @@ Requires Home Assistant 2026.8 or newer (LLM tool platform).
 The tool appears in every conversation agent that has the "Assist" LLM API
 selected, for every climate entity exposed to Assist.
 
+## Behaviour
+
+- Heating with a target at or below the current temperature, or cooling with
+  a target at or above it, is refused with a message asking the model to get
+  a target temperature from the user. This is physics, not preference: the
+  device would not run.
+- Option "Minimum gap between target and current temperature" (Integration,
+  Configure): below this gap the tool also asks for a target instead of only
+  switching the mode. Default 0 keeps just the direction check.
+- After the mode call the tool waits for the entity to report the new mode
+  (bounded by Home Assistant's slow-update threshold) and reports what the
+  entity actually says, so the model cannot claim success the device did not
+  confirm.
+
 ## Prompt
 
 The model needs to know the tool exists. A minimal instruction for the agent's
