@@ -694,3 +694,91 @@ async def test_temperature_unit_in_schema_description(hass: HomeAssistant) -> No
         key for key in tool.parameters.schema if str(key) == "temperature"
     )
     assert hass.config.units.temperature_unit in marker.description
+
+
+async def test_heating_below_current_is_refused(hass: HomeAssistant) -> None:
+    """Heating with a target at or below the current temperature does nothing."""
+    hass.states.async_set(
+        OFFICE_AC,
+        "off",
+        {
+            "friendly_name": "Office AC",
+            "hvac_modes": ["off", "heat", "cool"],
+            "supported_features": TARGET_TEMPERATURE_FEATURE,
+            "current_temperature": 28.0,
+            "temperature": 24.0,
+        },
+    )
+    llm_context = _llm_context()
+    tool = await _tool(hass, llm_context)
+    mode_calls = _register_confirming_mode_service(hass)
+    temp_calls = async_mock_service(hass, CLIMATE_DOMAIN, "set_temperature")
+
+    # Existing setpoint below current: refused, nothing is called.
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(TOOL_NAME, {"hvac_mode": "heat", "name": "Office AC"}),
+        llm_context,
+    )
+    assert result["success"] is False
+    assert "would not heat" in result["error"]
+    assert "28.0" in result["error"]
+    assert len(mode_calls) == 0
+
+    # Requested temperature below current: refused as well.
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            TOOL_NAME, {"hvac_mode": "heat", "name": "Office AC", "temperature": 24}
+        ),
+        llm_context,
+    )
+    assert result["success"] is False
+    assert len(mode_calls) == 0
+
+    # A target above the current temperature goes through.
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            TOOL_NAME, {"hvac_mode": "heat", "name": "Office AC", "temperature": 30}
+        ),
+        llm_context,
+    )
+    assert result["success"] is True
+    assert len(mode_calls) == 1
+    assert temp_calls[0].data["temperature"] == 30.0
+
+
+async def test_cooling_above_current_is_refused(hass: HomeAssistant) -> None:
+    """Cooling with a target at or above the current temperature does nothing."""
+    hass.states.async_set(
+        KITCHEN_AC,
+        "off",
+        {
+            "friendly_name": "Kitchen AC",
+            "hvac_modes": ["off", "cool", "dry"],
+            "current_temperature": 20.0,
+            "temperature": 24.0,
+        },
+    )
+    llm_context = _llm_context()
+    tool = await _tool(hass, llm_context)
+    mode_calls = _register_confirming_mode_service(hass)
+
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(TOOL_NAME, {"hvac_mode": "cool", "name": "Kitchen AC"}),
+        llm_context,
+    )
+    assert result["success"] is False
+    assert "would not cool" in result["error"]
+    assert len(mode_calls) == 0
+
+    # Other modes are not judged by temperature.
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(TOOL_NAME, {"hvac_mode": "dry", "name": "Kitchen AC"}),
+        llm_context,
+    )
+    assert result["success"] is True
+    assert len(mode_calls) == 1

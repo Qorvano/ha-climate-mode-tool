@@ -234,6 +234,7 @@ class SetHvacModeTool(Tool):
 
     def __init__(self, hvac_modes: list[str], temperature_unit: str) -> None:
         """Build the schema with the modes of the exposed climate devices."""
+        self._temperature_unit = temperature_unit
         self.parameters = vol.Schema(
             {
                 vol.Required(
@@ -261,6 +262,40 @@ class SetHvacModeTool(Tool):
                 ): vol.Coerce(float),
             }
         )
+
+    def _pointless_target(
+        self, state: State, hvac_mode: str, temperature: float | None
+    ) -> str | None:
+        """Explain why heating or cooling would do nothing with this target.
+
+        Heating needs a target above the current temperature, cooling one
+        below it. The target is the requested temperature or, without one,
+        the device's current setpoint. Unknown values skip the check.
+        """
+        current = state.attributes.get(ATTR_CURRENT_TEMPERATURE)
+        target = (
+            temperature
+            if temperature is not None
+            else state.attributes.get(ATTR_TEMPERATURE)
+        )
+        if not isinstance(current, (int, float)) or not isinstance(
+            target, (int, float)
+        ):
+            return None
+        unit = self._temperature_unit
+        if hvac_mode == HVACMode.HEAT and target <= current:
+            return (
+                f"{state.name} would not heat: the target {target} {unit} is not"
+                f" above the current {current} {unit}. Ask for the desired"
+                " temperature and pass it as temperature."
+            )
+        if hvac_mode == HVACMode.COOL and target >= current:
+            return (
+                f"{state.name} would not cool: the target {target} {unit} is not"
+                f" below the current {current} {unit}. Ask for the desired"
+                " temperature and pass it as temperature."
+            )
+        return None
 
     @override
     async def async_call(
@@ -303,6 +338,10 @@ class SetHvacModeTool(Tool):
                 ATTR_HVAC_MODES: supported,
             }
 
+        temperature: float | None = args.get(ATTR_TEMPERATURE)
+        if pointless := self._pointless_target(state, hvac_mode, temperature):
+            return {"success": False, "error": pointless}
+
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             SERVICE_SET_HVAC_MODE,
@@ -326,7 +365,6 @@ class SetHvacModeTool(Tool):
                 "result": _state_result(state),
             }
 
-        temperature: float | None = args.get(ATTR_TEMPERATURE)
         if temperature is not None:
             features = state.attributes.get(ATTR_SUPPORTED_FEATURES, 0)
             if not features & ClimateEntityFeature.TARGET_TEMPERATURE:
